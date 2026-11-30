@@ -139,38 +139,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
-
       - name: Scan full history for secrets
-        # Resolve fresh secret rules each run; verify the release signature before using the binary.
-        # Stay anonymous: the betterleaks org IP allow list rejects any token-bearing request.
-        run: |
-          # Unpack OUTSIDE the workspace: a 20 MB Go binary of compressed entropy is
-          # exactly what a secret scanner is built to flag.
-          cd "$RUNNER_TEMP"
-          REPO=https://github.com/betterleaks/betterleaks
-          TAG=$(curl -fsSI "$REPO/releases/latest" | tr -d '\r' | sed -n 's#^location: .*/tag/##Ip')
-          test -n "$TAG"
-          for f in "betterleaks_${TAG#v}_linux_x64.tar.gz" checksums.txt checksums.txt.sigstore.json; do
-            curl -fsSLO "$REPO/releases/download/$TAG/$f"
-          done
-          # NEVER pipe cosign: `run:` is `bash -e` WITHOUT pipefail, so a pipe swallows
-          # a verify failure and the job proceeds on an unverified binary.
-          # No --new-bundle-format: deprecated in cosign 3.x, where it is the default.
-          cosign verify-blob --bundle checksums.txt.sigstore.json \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity "https://github.com/betterleaks/betterleaks/.github/workflows/release.yml@refs/tags/${TAG}" \
-            checksums.txt
-          grep linux_x64 checksums.txt | sha256sum -c -
-          tar -xzf betterleaks_*_linux_x64.tar.gz betterleaks
-          # --redact so a finding never prints the credential into a public CI log.
-          # No --validation: it is opt-in in the CLI and stays off -- a gate must not
-          # phone vendor APIs with candidate secrets.
-          # --confidence medium (needs betterleaks >=1.8.0) is what keeps this gate quiet
-          # as upstream broadens its rules: only the three generic rules grade a hit from
-          # its surrounding context, so a detection fixture lands below the bar and no
-          # rule that names an issuer is affected.
-          ./betterleaks git "$GITHUB_WORKSPACE" --no-banner --redact=100 --confidence medium
+        uses: notambourine/fleet-actions/tools/betterleaks@9bfed8843ebbba09359555e605abfb49a7101326 # v1.12.8
+        with:
+          # Detection fixtures only trip the generic rules, which grade below medium.
+          confidence: medium
 
   # Tripwire covers generic workflow exfiltration beyond the campaign signatures here.
   tripwire:

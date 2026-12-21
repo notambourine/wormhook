@@ -1,8 +1,8 @@
 name: wormhook supply-chain scan
 description: >-
   Scan the checked-out tree for npm/node + PyPI supply-chain malware (Shai-Hulud
-  1.0-3.0/Mini, SANDWORM_MODE, Axios/DPRK RAT, Hades/PyPI .pth, remote-eval loaders).
-  Local, zero-network. Fails the job on a confirmed IOC.
+  1.0-3.0/Mini, SANDWORM_MODE, Axios/DPRK RAT, Hades/PyPI .pth). Local, zero-network.
+  Fails the job on a known campaign indicator; warns on generic patterns.
 author: NoTambourine LLC
 branding:
   icon: shield

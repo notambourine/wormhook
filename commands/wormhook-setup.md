@@ -26,6 +26,10 @@ If neither exists, tell the user wormhook does not appear to be installed and st
 Run `bash "$SCRIPT" status` and read it back in one line: what is wired, what is missing. Do
 not re-install anything already marked installed.
 
+If the `guard:` line says `CONFLICT`, tell the user first: two sets of `npm`/`pnpm` wrappers are
+defined, so one protection layer is off. Show the combined block from step 5 and have them replace
+both the old `sfw` wrapper and the bare `shell-init` line with it. Do not edit their rc file.
+
 ## 2. Ask what to enable
 
 Use AskUserQuestion (multiSelect), offering only the pieces `status` showed as not installed:

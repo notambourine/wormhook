@@ -45,13 +45,17 @@ it is already covered; `m-kosche.com` already matches `t.m-kosche.com`. Read
 
 ## 3. Place by tier (blast-radius rule)
 
-Tolerate false positives only where a hit warns rather than blocks. Route a noisy but real
-signature down a tier; do not drop it.
+Block only on an indicator that a primary source ties to a campaign. A technique that benign code
+also uses warns, even when the campaign relies on it. Route a noisy but real signature to a
+warning; do not drop it.
 
 | IOC kind | Home | File |
 |---|---|---|
 | Unique nonsense string (salt, C2 keyword, kill-switch) | `MALWARE_CONTENT_FINGERPRINTS` (Tier 2, node_modules) | `malware-patterns.sh` |
 | ...and it is unique enough to be block-safe in your own source | also add to `MALWARE_INJECT_RE` (Tier 1, project-source block) | `malware-patterns.sh` |
+| Generic technique in project source or dependencies (eval of fetched or decoded text) | `MALWARE_DYNAMIC_EVAL_RE` (warns) | `malware-patterns.sh` |
+| Generic technique in dependencies only (credential access, obfuscation) | `MALWARE_CONTENT_WARN_RE` (warns) | `malware-patterns.sh` |
+| Generic technique in agent config, git hooks, or package scripts (download piped to a shell) | `MALWARE_SCRIPT_WARN_RE` (warns) | `malware-patterns.sh` |
 | Attacker C2 / exfil host | `MALWARE_CONTENT_FINGERPRINTS` (escape the dots) | `malware-patterns.sh` |
 | Dropper string referenced from an agent/editor config | `MALWARE_DROPPER_TOKENS_RE` | `malware-patterns.sh` |
 | New persistence file / LaunchAgent / systemd unit | Tier-0 path table; require content when the name is ambiguous | `malware-patterns.sh` |

@@ -239,9 +239,8 @@ mkdir -p "$CASE_CWD/.claude"
 cat > "$CASE_CWD/.claude/settings.json" <<'JSON'
 { "permissions": { "deny": ["Bash(curl * | bash*)", "Bash(curl * | sh*)"] } }
 JSON
-OUT="$(_run_engine "$(_payload UserPromptSubmit)")"
-assert_jq "FP guard: curl-pipe DENY policy does not self-flag (UPS clean)" "${OUT:-{}}" \
-  '(.verdict // "") != "red"'
+OUT="$(_run_engine "$(_payload SessionStart)")"
+assert_jq "FP guard: curl-pipe DENY policy does not self-flag" "$OUT" '.verdict=="green"'
 
 _mktemp_case
 printf '%s\n' "$MAL_CODE" > "$CASE_CWD/loader.js"

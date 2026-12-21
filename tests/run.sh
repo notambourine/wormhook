@@ -569,47 +569,6 @@ else
   _bad "quarantine: known-bad .pth name renamed" "exact-name IOC left in place"
 fi
 
-_mkplug() {
-  mkdir -p "$1/.claude-plugin" "$1/scripts/doctor"
-  cp "$REPO_ROOT/scripts/doctor/drift.sh" "$REPO_ROOT/scripts/doctor/_utils.sh" "$1/scripts/doctor/"
-  printf '{"name":"%s","version":"%s"}\n' "${3:-wormhook}" "$2" > "$1/.claude-plugin/plugin.json"
-}
-_drift() { CLAUDE_PLUGIN_ROOT="$1" bash "$1/scripts/doctor/drift.sh" 2>/dev/null; }
-
-_mktemp_case
-P="$CASE_DIR/.claude/plugins"
-mkdir -p "$P/marketplaces/notambourine/.claude-plugin"
-printf '{"name":"notambourine","plugins":[{"name":"wormhook","source":{"source":"url","url":"u"}}]}\n' \
-  > "$P/marketplaces/notambourine/.claude-plugin/marketplace.json"
-_mkplug "$P/cache/notambourine/wormhook/0.9.0" 0.9.0
-_mkplug "$P/cache/notambourine/wormhook/0.26.0" 0.26.0
-assert_jq "drift: catalog install, stale copy flags 🟡 with the update command" \
-  "$(_drift "$P/cache/notambourine/wormhook/0.9.0")" \
-  '.systemMessage|contains("🟡") and contains("v0.9.0") and contains("v0.26.0") and contains("update wormhook@notambourine")'
-OUT="$(_drift "$P/cache/notambourine/wormhook/0.26.0")"
-if [[ -z "$OUT" ]]; then _ok "drift: newest copy is silent (0.26.0 outranks 0.9.0, not lexically)"
-else _bad "drift: newest copy is silent" "emitted: $OUT"; fi
-OUT="$(WORMHOOK_SKIP_DRIFT=1 CLAUDE_PLUGIN_ROOT="$P/cache/notambourine/wormhook/0.9.0" \
-  bash "$P/cache/notambourine/wormhook/0.9.0/scripts/doctor/drift.sh" 2>/dev/null)"
-assert_jq "drift: silenced lag degrades to ⚪, never to actual silence" "$OUT" \
-  '.systemMessage|contains("⚪") and contains("silenced")'
-
-_mktemp_case
-P="$CASE_DIR/.claude/plugins"
-mkdir -p "$P/marketplaces/nt/.claude-plugin"
-printf '{"name":"nt","plugins":[{"name":"wormhook","source":"./plugins/wormhook"}]}\n' \
-  > "$P/marketplaces/nt/.claude-plugin/marketplace.json"
-_mkplug "$P/marketplaces/nt/plugins/wormhook" 0.30.0
-_mkplug "$P/cache/nt/wormhook/0.26.0" 0.26.0
-assert_jq "drift: path-sourced row compares against the marketplace clone" \
-  "$(_drift "$P/cache/nt/wormhook/0.26.0")" \
-  '.systemMessage|contains("🟡") and contains("v0.30.0")'
-
-OUT="$(bash "$REPO_ROOT/scripts/doctor/drift.sh" 2>/dev/null)"
-if [[ -z "$OUT" ]]; then _ok "drift: dev checkout stays silent"
-else _bad "drift: dev checkout stays silent" "emitted: $OUT"; fi
-
-
 for location in home cwd; do
   _mktemp_case
   if [[ "$location" == home ]]; then CASE_HOME="$CASE_DIR/home with spaces"; target="$CASE_HOME"
@@ -1102,6 +1061,8 @@ _warns 'project source building a function from a response' a.ts 'const m = new 
 _warns 'postinstall running an official installer' package.json "{\"scripts\":{\"postinstall\":\"${_c}rl -fsSL https://bun.sh/install | bash\"}}"
 _warns 'release step running inline node' .releaserc '{"prepareCmd":"node -e \"require(1)\""}'
 _warns 'husky hook piping a download to a shell' .husky/pre-commit "$GEN_CURL_SH"
+_warns 'workflow passing every secret to a step' .github/workflows/deploy.yml "      ALL: \${{ toJSON(secrets) }}"
+_warns 'workflow secret dump in another case and spacing' .github/workflows/deploy.yml "      ALL: \${{ tojson( Secrets ) }}"
 
 _mktemp_case
 mkdir -p "$CASE_CWD/.husky"

@@ -760,7 +760,10 @@ Immediate steps:
      leaks the new secrets too. Remove it first.
 BODY
 )"
+      continue
     fi
+    wf_warn=$(grep -rilE "$MALWARE_WORKFLOW_WARN_RE" "$_t/.github/workflows" 2>/dev/null | head -1)
+    [[ -z "$wf_warn" ]] || review "$wf_warn: passes every repository secret to a step; Shai-Hulud steals secrets this way"
   done
 
   # Do not time out Tier 1: a partial source scan could miss a blocking finding.

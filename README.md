@@ -1,51 +1,93 @@
 # wormhook
 
-wormhook blocks guarded Claude Code commands when local files match supply-chain malware signatures. It scans persistence, agent configuration, JavaScript/TypeScript source, and installed JavaScript dependencies without network calls.
+wormhook stops Claude Code from running package-manager, Node, and Python commands on a machine or repo that carries a known supply-chain worm, such as Shai-Hulud. It scans local files and makes no network calls.
+
+It blocks only on indicators tied to a published campaign. Generic suspicious code, such as a download piped to a shell, gets a warning. It never blocks a prompt, so you can always ask Claude to investigate.
 
 ```sh
 claude plugin marketplace add notambourine/claude
 claude plugin install wormhook@notambourine --scope user
 ```
 
-Requires Bash and `jq`. Install `timeout` (GNU coreutils on macOS) to bound scan walks and `rg` for faster content scans; otherwise wormhook uses a built-in watchdog and `grep`.
+You need Bash and `jq`; without `jq`, scans are off. Installing `rg` makes scans faster.
 
-| Trigger | Coverage | Finding |
+## Read the result
+
+| Result | Meaning | What to do |
 | --- | --- | --- |
-| Guarded JavaScript package-manager/runtime commands | Persistence and source; dependencies when stale, except before installs | Deny |
-| Python, pip, pipx, and uv commands | Persistence, source, and Python environments | Deny |
-| Each human prompt | Persistence and source | Warn you and Claude; the turn proceeds |
-| After installs or supported git updates | Persistence and source; JavaScript dependencies after installs or when stale; Python environments after Python installs | Warn |
-| Session start | Persistence, source, and Python environments; dependencies when stale; health checks | Warn |
+| 🚨 | A file matches a known campaign | Stop installing and running code. Ask Claude to investigate, then follow the steps in the finding. |
+| 🟡 | A generic pattern matched, or part of the scan did not finish | Read the named file or fix the scan. Nothing is blocked. |
+| 🟢 | No known indicators | Carry on, but do not treat the code as proven safe. |
 
-With Socket Firewall (`sfw`) on `PATH`, hooks leave JavaScript dependencies to it and say so in the verdict; `WORMHOOK_DEPS=1` keeps the hook scans, and `wormhook-scan --deps` or `--deep` always scans. Python environment walks run only where the table lists them; a `.pth` or native module in the project root is checked on every scan.
+A blocked command stays blocked while the matching file is in place. Removing the file does not undo what it already ran, so rotate any credentials the finding names.
 
-Matches against known campaigns show 🚨. Generic patterns, such as a download piped to a shell or `eval` of decoded text, and incomplete coverage show 🟡 and block nothing. Other scans show 🟢, meaning no known indicators. Prompts stay silent unless a known campaign matches or coverage is incomplete. A prompt scan that outlives the hook timeout is killed silently; the next prompt or session start reports it, after that turn has run unscanned. See `scripts/` for command gates, detection, and advisory sources.
+## When it scans
 
-Run `/wormhook-setup` in Claude Code to install the CLI and choose optional git hooks or scheduled scans. Then:
+Every scan covers persistence locations (startup items, git hooks, and agent and editor configuration) and JavaScript/TypeScript source. Some triggers add more:
+
+| Trigger | Also scans | On a 🚨 match |
+| --- | --- | --- |
+| Before a JavaScript package-manager or runtime command | `node_modules` if stale, except before an install | Blocks the command |
+| Before a Python, pip, pipx, or uv command | Python environments | Blocks the command |
+| On each prompt | Nothing more | Warns you and Claude; the turn continues |
+| After an install or git update | `node_modules` after a JavaScript install or if stale; Python environments after a Python install | Warns |
+| At session start | `node_modules` if stale, Python environments, and wormhook's own health | Warns |
+
+Prompts show nothing unless a known campaign matches or the scan was incomplete.
+
+If Socket Firewall (`sfw`) is on your `PATH`, these hooks leave `node_modules` to it. Set `WORMHOOK_DEPS=1` to scan it anyway.
+
+## Cover work outside Claude Code
+
+Run `/wormhook-setup` in Claude Code to choose any of these. Each is optional and reversible.
+
+- The `wormhook-scan` command scans on demand.
+- A global git hook warns after a pull, merge, rebase, or checkout. Your repositories' own hooks still run.
+- A background sweep scans your repos every hour on macOS and notifies you of findings.
+- A shell guard blocks `npm`, `pnpm`, `yarn`, `bun`, and `npx` on a 🚨 match. `command npm` and direct binaries bypass it.
 
 ```sh
-wormhook-scan ~/code/
-wormhook-scan --deep ~/code/app
-wormhook-scan --persistence
-wormhook-scan config --init
-wormhook-scan status
+wormhook-scan ~/code/              # every repo under a path, without node_modules
+wormhook-scan --deps ~/code/app    # add node_modules if stale
+wormhook-scan --deep ~/code/app    # add node_modules and force the scan
+wormhook-scan --persistence        # only machine-wide persistence
+wormhook-scan status               # what is installed
 ```
 
-Paths discover repositories beneath them; `--literal` scans the supplied directory. With no paths, the CLI reads `$WORMHOOK_SCAN_ROOTS` or `${XDG_CONFIG_HOME:-~/.config}/wormhook/scan-roots`. `WORMHOOK_CONFIG` overrides the config file. Config globs cannot contain spaces. Exit codes: `0` clean, `1` findings, `2` review needed, incomplete coverage, or invalid input.
+With no path, it scans `$WORMHOOK_SCAN_ROOTS` or the roots in `~/.config/wormhook/scan-roots`, which `wormhook-scan config --init` creates. Globs in that file cannot contain spaces. Exit codes are `0` for no known indicators, `1` for a 🚨 match, and `2` for a 🟡 result or invalid input.
 
-Use the GitHub Action in a required PR check. Pin a release commit in place of `<sha>`. Install dependencies before the scan if they should be inspected.
+### Gate pull requests
+
+Install dependencies first if you want them scanned, pin a release commit, and make the check required in branch protection.
 
 ```yaml
 - uses: notambourine/wormhook@<sha>
   with:
-    mode: deep
-    fail-on: degraded
+    fail-on: critical
 ```
 
-- **Coverage:** the plugin description lists campaigns; `scripts/` holds their signatures and primary advisories. Python coverage targets startup and persistence artifacts, not every installed package. PHP and Rust payloads are not scanned as source. A 🟢 scan does not establish that code is safe: new or lightly rewritten malware matches nothing, and source scans skip build output such as `dist/`.
-- **Cache:** persistence and source are uncached. Dependency scans rerun when the engine, corpus, lockfile, or directory fingerprint changes, with a 24-hour expiry (`WORMHOOK_T2_TTL_HOURS`). `wormhook-scan --deps` sweeps also walk every dependency file and scan the ones whose change time is newer than the last scan, at any depth. A lockfile that changes without an install triggers the same walk in every caller instead of a full scan. Hooks, git hooks, and shell guards otherwise skip that walk, so an in-place overwrite stays unseen there until the next sweep or expiry; `--deep` forces a scan. `wormhook-scan` sweeps, `check`, and git hooks skip dependencies unless given `--deps`; the shell guards pass it, and `install-launchd --deps` bakes it into the sweep. Findings, dependency warnings, and incomplete dependency scans do not refresh the cache. Each dependency scan step stops after 20 seconds in hooks, git hooks, and shell guards, and after 10 minutes in `wormhook-scan` sweeps (`WORMHOOK_T2_TIMEOUT`, in seconds). Dependency scans cover the working directory and any directory a command targets with `cd`, `--prefix`, `--cwd`, `--dir`, or `-C`.
-- **Containment:** `--quarantine` or `WORMHOOK_QUARANTINE=1` renames exact-match persistence artifacts to `<path>.wormhook-quarantined.<epoch>` and applies permissions `000`. Behavioral matches and symlinks are reported without quarantine. Restore the original path and permissions to undo it. Logs go under `${XDG_CACHE_HOME:-~/.cache}/notambourine/malware-scan/`. Running processes are unaffected.
-- **Optional checks:** `install-launchd` adds a macOS sweep; `install-git-hook` adds git update scans; when it sets the global hooks path, each repository's own hooks still run. Their `uninstall-*` commands remove them. `eval "$(wormhook-scan shell-init)"` adds package-manager guards; load after version managers. With Socket Firewall, use `/wormhook-setup` to compose the wrappers. Direct binaries and `command npm` bypass the guard.
-- **Health and limits:** startup checks report missing tools, stale signatures, and an outdated plugin; `wormhook-scan status` shows which optional checks are installed. `WORMHOOK_SKIP_<ITEM>=1` or `WORMHOOK_DOCTOR_QUIET=1` acknowledges optional nudges with ⚪. The missing `jq` alarm cannot be silenced. wormhook cannot detect tampering with itself. Use registry and runtime defenses alongside wormhook.
+`critical`, the default, fails only on a 🚨 match. `degraded` also fails on 🟡, so a legitimate `curl | sh` in an install script or an unfinished scan will fail the check.
+
+## Know what it can miss
+
+- **New or rewritten malware.** wormhook matches known indicators. The plugin description lists the campaigns, and startup warns when the signatures are old.
+- **Some files.** Source scans skip build output such as `dist/`. Python coverage is limited to startup and persistence files, and PHP and Rust are not scanned as source.
+- **A dependency overwritten in place.** Hooks rescan `node_modules` when wormhook, the lockfile, or the directory layout changes, or after 24 hours. Until then they can miss an edited file. `wormhook-scan --deps` looks for changed files, and `--deep` rescans everything.
+- **A prompt scan that runs too long.** Claude Code kills it silently. The next prompt or session start tells you that turn was not scanned.
+- **Tampering with wormhook itself,** and processes that are already running.
+
+Use it alongside registry and runtime defenses.
+
+## Change the defaults
+
+| Setting | Effect |
+| --- | --- |
+| `WORMHOOK_QUARANTINE=1` or `--quarantine` | Renames exact-match persistence files and removes their permissions. Restore the name and permissions to undo it. Symlinks and pattern matches are only reported. |
+| `WORMHOOK_T2_TTL_HOURS` | Hours before `node_modules` is rescanned regardless of changes. Default 24. |
+| `WORMHOOK_T2_TIMEOUT` | Seconds allowed for each `node_modules` scan step. Default 20, or 600 in `wormhook-scan` sweeps. |
+| `WORMHOOK_CONFIG` | Path to the scan-roots file. |
+| `WORMHOOK_DOCTOR_QUIET=1` | Marks optional health warnings as acknowledged (⚪). Each warning also names its own switch. The missing-`jq` alarm always shows. |
+
+Quarantine logs and the scan cache are in `~/.cache/notambourine/malware-scan/`. Both default paths follow `XDG_CONFIG_HOME` and `XDG_CACHE_HOME`.
 
 MIT · [NoTambourine](https://notambourine.com)

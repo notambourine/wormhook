@@ -5,7 +5,7 @@ wormhook stops Claude Code from running package-manager, Node, and Python comman
 It blocks only on indicators tied to a published campaign. Generic suspicious code, such as a download piped to a shell, gets a warning. It never blocks a prompt, so you can always ask Claude to investigate.
 
 ```sh
-claude plugin marketplace add notambourine/claude
+claude plugin marketplace add notambourine/agent-plugins
 claude plugin install wormhook@notambourine --scope user
 ```
 

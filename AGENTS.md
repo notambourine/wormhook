@@ -55,5 +55,5 @@ Campaign updates           .claude/skills/ - follow it for every advisory review
 - Leave CI-covered checks to CI. Run them locally only to reproduce a fix or verify macOS compatibility.
 - Change the signature review date only after checking advisories.
 - User guidance goes in the README, campaign coverage in the plugin description, and advisory links beside the signatures. Repo-wide maintainer rules go here, and the campaign procedure stays in its skill.
-- Publish through the existing `notambourine/claude` marketplace row; never add a marketplace here.
+- Publish through the existing `notambourine/agent-plugins` marketplace row; never add a marketplace here.
 - Schema validation may show only the warning about this file at the plugin root.

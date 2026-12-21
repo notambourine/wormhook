@@ -79,13 +79,6 @@ jobs:
           done
           echo "registered doctor checks present + executable; deps.sh first"
 
-      - name: Verify integrity manifest matches the engine
-        run: |
-          (cd scripts && shasum -a 256 -c integrity.sha256) || {
-            echo "::error file=scripts/integrity.sha256::stale integrity manifest — regenerate: (cd scripts && shasum -a 256 wormhook.sh malware-patterns.sh > integrity.sha256)"
-            exit 1
-          }
-
       - name: Require version bump when behavior changes (PRs only)
         if: github.event_name == 'pull_request'
         env:

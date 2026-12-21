@@ -1,5 +1,4 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2034  # WORMHOOK_* constants are consumed by the checks that source this
 # Sourcing exit 0 stops the caller; deps.sh emits the missing-jq alarm before this guard.
 command -v jq >/dev/null 2>&1 || exit 0
 
@@ -12,9 +11,6 @@ __wh_dur() {
   d=$(jq -n --argjson t0 "$__WH_T0" 'now - $t0' 2>/dev/null) || d=0
   printf '%.1f' "$d"
 }
-
-# shellcheck source=scripts/wormhook-const.sh disable=SC1091
-. "$(dirname "${BASH_SOURCE[0]}")/../wormhook-const.sh" 2>/dev/null || true
 
 WORMHOOK_DOCTOR_QUIET="${WORMHOOK_DOCTOR_QUIET:-}"
 wh_silenced() { [[ -n "$WORMHOOK_DOCTOR_QUIET" || -n "$1" ]]; }

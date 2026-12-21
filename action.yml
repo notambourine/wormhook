@@ -16,15 +16,15 @@ inputs:
   mode:
     description: >-
       "deep" forces the Tier-2 node_modules content walk (run AFTER `npm ci` to scan
-      installed dependencies — the strongest gate). "fast" runs Tier 0+1 only (+Tier 2
-      on a cache miss) and is enough for a source-only tree.
+      installed dependencies, the strongest gate). "fast" skips node_modules and is
+      enough for a source-only tree.
     required: false
     default: deep
   fail-on:
     description: >-
       "critical" (default) fails only on a confirmed IOC (🚨). "degraded" also fails on a
-      degraded scan (🟡 — missing signatures, timeout, unparseable verdict) for a
-      fail-closed posture.
+      degraded scan (🟡: ambiguous pattern, missing signatures, timeout, unparseable
+      verdict) for a fail-closed posture.
     required: false
     default: critical
 
@@ -60,7 +60,7 @@ runs:
         bash "$engine" "${args[@]}" || rc=$?
 
         case "$rc" in
-          0) echo "✅ wormhook: clean — no supply-chain IOC in $WH_PATH" ;;
+          0) echo "✅ wormhook: no known indicators in $WH_PATH" ;;
           1) echo "::error::wormhook: supply-chain IOC detected in $WH_PATH (see scan output above)"; exit 1 ;;
           2)
             if [ "$WH_FAIL_ON" = degraded ]; then

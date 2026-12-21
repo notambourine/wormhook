@@ -91,10 +91,8 @@ Any change to `scripts/` or `hooks/` must:
 
 Leave schema checks, ShellCheck, and the full fixture harness to CI. Verify changed shell
 code under macOS `/bin/bash` 3.2 and reproduce new detections with inert fixtures. Isolate
-HOME, XDG cache/config, and working directories. Expect deny/block only for confirmed IOCs;
+HOME, XDG cache/config, and working directories. Expect deny only for confirmed IOCs;
 ambiguous patterns produce yellow warnings. Add negative fixtures for plausible benign uses.
-
-Regenerate the integrity manifest after changing the engine or corpus.
 
 For a single isolated reproduction:
 

@@ -156,7 +156,7 @@ cmd_scan() {
       [[ -n "$logfile" ]] && printf '%s  persistence degraded\n' "$(date '+%Y-%m-%dT%H:%M:%S')" >> "$logfile"
       return "$EXIT_DEGRADED"
     fi
-    [[ "$quiet" == 1 ]] || printf '🟢 [wormhook-scan] no machine persistence artifacts\n'
+    [[ "$quiet" == 1 ]] || printf '🟢 [wormhook-scan] no known machine persistence artifacts\n'
     [[ -n "$logfile" ]] && printf '%s  persistence clean\n' "$(date '+%Y-%m-%dT%H:%M:%S')" >> "$logfile"
     return "$EXIT_OK"
   fi
@@ -509,6 +509,17 @@ cmd_status() {
   else
     echo "git hook: not installed (install-git-hook)"
   fi
+  # Whichever definition loads last wins; rc text shows the conflict, not which layer lost.
+  local f rcs=() clobber
+  for f in "$HOME/.zshrc" "$HOME/.zshenv" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
+    [[ -f "$f" ]] && rcs+=("$f")
+  done
+  if [[ ${#rcs[@]} -gt 0 ]] && grep -qE 'wormhook-scan[[:space:]]+shell-init' "${rcs[@]}" 2>/dev/null; then
+    clobber=$(grep -lE '^[[:space:]]*(npm|pnpm|yarn|bun|npx)[[:space:]]*\([[:space:]]*\)[[:space:]]*\{[^}]*sfw' "${rcs[@]}" 2>/dev/null)
+    if [[ -n "$clobber" ]]; then
+      echo "guard:    CONFLICT: a separate sfw wrapper in ${clobber//$'\n'/ } redefines npm/pnpm; compose them (/wormhook-setup)"
+    else echo "guard:    shell-init loaded from rc"; fi
+  fi
   [[ -f "$SWEEP_LOG" ]] && { echo "last sweep:"; tail -n 3 "$SWEEP_LOG" | sed 's/^/  /'; }
 }
 cmd_config() {
@@ -538,7 +549,7 @@ USAGE
   wormhook-scan [PATHS...] [--deps|--deep] [--persistence] [--literal] [--quarantine] [-q] [--notify] [--log F] [--json]
   wormhook-scan check [DIR] [-q] [--deps] [--quarantine]   # one-repo verdict; --deps adds node_modules
   wormhook-scan shell-init                # print opt-in npm/pnpm/yarn/bun/npx exec-guard
-  wormhook-scan git-hook                  # used by installed git hooks (🟢 line clean, loud banner on finding)
+  wormhook-scan git-hook                  # used by installed git hooks (🟢 line without findings, loud banner on finding)
   wormhook-scan install-cli
   wormhook-scan install-launchd [--every SECONDS] [--no-load] [--quarantine] [--deps] [PATHS...]
   wormhook-scan install-git-hook
@@ -593,7 +604,7 @@ cmd_git_hook() {
     return "$EXIT_CRIT"
   fi
   [[ "$glyph" == "🟡" ]] && printf '%s' "$out" | _systemmsg
-  [[ "$glyph" == "🟢" ]] && printf '\033[0;32m🟢 wormhook: %s clean\033[0m\n' "${repo##*/}"
+  [[ "$glyph" == "🟢" ]] && printf '\033[0;32m🟢 wormhook: no known indicators in %s\033[0m\n' "${repo##*/}"
   return "$EXIT_OK"
 }
 

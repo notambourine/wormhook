@@ -133,7 +133,7 @@ jobs:
           persist-credentials: false
 
       - name: Scan full history for secrets
-        uses: notambourine/fleet-actions/tools/betterleaks@e009708f1894daca0b3af10dd44f84c7dae2aefb # v1.15.1
+        uses: notambourine/fleet-actions/tools/betterleaks@f567b42c72bd43c020d7a90c0d3d060a5b38c932 # v1.15.3
         with:
           # Detection fixtures only trip the generic rules, which grade below medium.
           confidence: medium

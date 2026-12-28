@@ -1025,6 +1025,93 @@ for _cmd in '(cd sub && npm install)' 'time npm  install' 'sudo -E npm ci' 'bash
   assert_jq "gate: $_cmd denies on a poisoned manifest" "$OUT" '.hookSpecificOutput.permissionDecision=="deny"'
 done
 
+for _cmd in 'timeout 60 npm install' 'gtimeout -k 5 1.5m npm ci' 'timeout -s KILL 60 npm ci' 'sfw npm install' 'nice -n 10 npm install' \
+  'env -u FOO npm install' 'sudo -u deploy npm ci' 'sudo -n npm ci' 'op run --env-file=.env -- npm install' 'volta run npm test' 'npm clean-install'; do
+  _mktemp_case
+  _poison_manifest "$CASE_CWD/package.json"
+  OUT="$(_run_engine "$(_payload PreToolUse "$_cmd")")"
+  assert_jq "gate: $_cmd denies on a poisoned manifest" "$OUT" '.hookSpecificOutput.permissionDecision=="deny"'
+done
+
+_mktemp_case
+_poison_manifest "$CASE_CWD/package.json"
+OUT="$(_run_engine "$(_payload PreToolUse "npm ci; echo $(printf '%0100000d' 0)")")"
+assert_jq "gate: an install at the start of a very long command denies" "$OUT" '.hookSpecificOutput.permissionDecision=="deny"'
+
+for _cmd in 'cd "../my app" && npm install' "cd '../my app' && npm install" 'cd ../my\ app && npm install' \
+  'npm --prefix "../my app" install' 'npm --prefix="../my app" install'; do
+  _mktemp_case
+  mkdir -p "$CASE_DIR/my app"
+  _poison_manifest "$CASE_DIR/my app/package.json"
+  OUT="$(_run_engine "$(_payload PreToolUse "$_cmd")")"
+  assert_jq "gate: $_cmd scans the directory with a space" "$OUT" '.hookSpecificOutput.permissionDecision=="deny"'
+done
+
+for _cmd in 'python3.12 app.py' 'pip3.12 install x' 'poetry run python app.py'; do
+  _mktemp_case
+  mkdir -p "$CASE_CWD/.venv/lib/python3.12/site-packages"
+  printf '%s\n' "$MAL_PTH" > "$CASE_CWD/.venv/lib/python3.12/site-packages/evil.pth"
+  OUT="$(_run_engine "$(_payload PreToolUse "$_cmd")")"
+  assert_jq "gate: $_cmd denies on a malicious .pth" "$OUT" '.hookSpecificOutput.permissionDecision=="deny"'
+done
+for _cmd in 'python3 -m pip install x' 'pip --no-input install x' 'uv tool install x'; do
+  _mktemp_case
+  mkdir -p "$CASE_CWD/.venv/lib/python3.12/site-packages"
+  printf '%s\n' "$MAL_PTH" > "$CASE_CWD/.venv/lib/python3.12/site-packages/evil.pth"
+  OUT="$(_run_engine "$(_payload PostToolUse "$_cmd")")"
+  assert_jq "scope: $_cmd scans Python environments afterward" "$OUT" '.verdict=="red"'
+done
+
+for _cfg in .gemini/settings.json .cursor/hooks.json; do
+  for _root in home cwd; do
+    _mktemp_case
+    _dir="$CASE_CWD"; [[ "$_root" == cwd ]] || _dir="$CASE_HOME"
+    mkdir -p "$(dirname "$_dir/$_cfg")"
+    jq -nc --arg c "$MAL_HOOK_CMD" '{hooks:{SessionStart:[{hooks:[{command:$c}]}]}}' > "$_dir/$_cfg"
+    OUT="$(_run_engine "$(_payload UserPromptSubmit)")"
+    assert_jq "agent config: a dropper in $_root $_cfg is reported" "$OUT" '.verdict=="red"'
+  done
+done
+
+_mktemp_case
+git -C "$CASE_CWD" init -q
+printf '%s\n' "$MAL_HOOK_CMD" > "$CASE_CWD/.git/hooks/post-commit"
+OUT="$(_run_engine "$(_payload PreToolUse 'npm test')")"
+assert_jq "T0 git-hook: a dropper in post-commit denies" "$OUT" '.hookSpecificOutput.permissionDecision=="deny"'
+
+for _key in postprepare dependencies; do
+  _mktemp_case
+  jq -n --arg k "$_key" --arg s "$MAL_HOOK_CMD" '{scripts:{($k):$s}}' > "$CASE_CWD/package.json"
+  OUT="$(_run_engine "$(_payload PreToolUse 'npm install')")"
+  assert_jq "lifecycle: a dropper in $_key denies" "$OUT" '.hookSpecificOutput.permissionDecision=="deny"'
+done
+
+_mktemp_case
+mkdir -p "$CASE_HOME/Library/Application Support/NodeJS"
+printf '// fixture\n' > "$CASE_HOME/Library/Application Support/NodeJS/sync.js"
+OUT="$(_run_engine "$(_payload UserPromptSubmit)")"
+assert_jq "T0 persistence: Miasma under Application Support is reported" "$OUT" \
+  '.verdict=="red" and (.hookSpecificOutput.additionalContext|contains("MIASMA RAT"))'
+
+for _s in 'node scripts/set_bundle_version.js' './scripts/setup_bundler.sh' 'node scripts/build.css.js' \
+  'dotenv -e .dev-env -- node x.js' 'node scripts/router_initialize.js'; do
+  _fp "lifecycle runs $_s" package.json "$(jq -nc --arg s "$_s" '{scripts:{preinstall:$s}}')"
+done
+# shellcheck disable=SC2088  # the literal tilde is the script text under test
+for _s in 'node set''up_bun.js' '~/.dev''-env/run.sh' 'node assets/icon.woff2'; do
+  _mktemp_case
+  jq -nc --arg s "$_s" '{scripts:{preinstall:$s}}' > "$CASE_CWD/package.json"
+  OUT="$(_run_engine "$(_payload PreToolUse 'npm install')")"
+  assert_jq "lifecycle: $_s still denies" "$OUT" '.hookSpecificOutput.permissionDecision=="deny"'
+done
+
+_mktemp_case
+mkdir -p "$CASE_CWD/node_modules/lib"
+# shellcheck disable=SC2016  # the dollar sign is part of the variable name under test
+printf 'var _$_1e42=["a"];\n' > "$CASE_CWD/node_modules/lib/index.js"
+OUT="$(_run_engine "$(_payload PostToolUse 'npm install')")"
+assert_jq "warn: an obfuscator variable name in a dependency needs review" "$OUT" '.verdict=="yellow"'
+
 _mktemp_case
 OUT="$(_run_engine "$(_payload PreToolUse 'ls -la')")"
 if [[ -z "$OUT" ]]; then _ok "gate: an unrelated command stays silent"; else _bad "gate: an unrelated command stays silent" "$OUT"; fi

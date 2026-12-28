@@ -38,28 +38,38 @@ GATE_RE='^(npm|pnpm|yarn|bun|npx|bunx|pnpx|node|deno|tsx|ts-node)(\s|$)'
 # Options, with or without a value, may precede the verb.
 WH_F='(-[^[:space:]]+ ([^-[:space:]][^[:space:]]* )?)*'
 # Bare yarn installs, but `yarn <script>` runs a script; only flags may follow a bare install.
-INSTALL_RE="^(npm ${WH_F}(ci|install|i|it|install-test|add|update|up|upgrade|rebuild)|pnpm ${WH_F}(install|i|add|update|up|rebuild)|yarn( ${WH_F}(install|add|up|upgrade)|( -[^[:space:]]+)+|\$)|bun ${WH_F}(install|add|i|update))(\\s|\$)"
+INSTALL_RE="^(npm ${WH_F}(ci|install|i|it|install-test|add|update|up|upgrade|rebuild|clean-install|install-ci-test|dedupe)|pnpm ${WH_F}(install|i|add|update|up|rebuild)|yarn( ${WH_F}(install|add|up|upgrade)|( -[^[:space:]]+)+|\$)|bun ${WH_F}(install|add|i|update))(\\s|\$)"
 # Scan after git writes the new files.
 GIT_RE="^git ${WH_F}(pull|merge|checkout|switch|rebase|reset|cherry-pick|restore|stash|am|apply)(\\s|\$)"
 # Python loads .pth files before user code, so scan before starting the interpreter.
-PYGATE_RE='^(pip|pip3|pipx|uv|uvx|python|python3|pytest)(\s|$)'
-PYINSTALL_RE='^((pip|pip3|pipx)\s+install|uv\s+(add|sync|(pip\s+install)))(\s|$)'
+PYGATE_RE='^(pip[0-9.]*|pipx|uv|uvx|python[0-9.]*|pytest)(\s|$)'
+PYINSTALL_RE="^((python[0-9.]* ${WH_F}-m )?pip[0-9.]* ${WH_F}install|pipx ${WH_F}install|uv ${WH_F}(add|sync|(pip|tool) install))(\\s|\$)"
 
 # Over-splitting quoted text may add scans; blocking still requires a finding.
+# A directory argument keeps its spaces as a placeholder, because dropping quotes would split it.
+WH_SP=$'\037'
+WH_DIRARG='(^|[^A-Za-z0-9_-])(cd|--prefix|--cwd|--dir|-C)[= ]+'
+WH_BINS='npm|pnpm|yarn|bun|npx|bunx|pnpx|node|deno|tsx|ts-node|pip[0-9.]*|pipx|uv|uvx|python[0-9.]*|pytest'
 # Reduce each segment to the command it runs: drop quotes, wrappers, and binary paths.
 WH_SUBCMDS=""
 [[ -n "$COMMAND" ]] && WH_SUBCMDS=$(printf '%s\n' "$COMMAND" \
+  | sed -E -e "s/\\\\ /$WH_SP/g" \
+      -e ':d' -e "s/($WH_DIRARG\"[^\" ]*) ([^\"]*\")/\\1$WH_SP\\4/" -e 'td' \
+      -e ':s' -e "s/($WH_DIRARG'[^' ]*) ([^']*')/\\1$WH_SP\\4/" -e 'ts' \
   | tr -d "\"'\\\\" \
   | awk '{ gsub(/[;&|(){}`]+/, "\n"); print }' \
   | sed -E -e 's/[[:space:]]+/ /g' -e 's/^ //' -e ':a' \
-      -e 's/^(env|sudo|command|builtin|exec|time|nohup|nice|xargs|corepack|then|do|else|elif|if|while|until|!|(ba|z|da)?sh|-[^ ]+|[A-Za-z_][A-Za-z0-9_]*=[^ ]*) //' -e 'ta' \
+      -e 's/^-u [^ ]+ //' -e 'ta' -e 's/^-s [A-Z0-9]+ //' -e 'ta' -e 's/^[0-9.]+[smhd]? //' -e 'ta' \
+      -e 's/^(volta|asdf|mise|fnm|poetry|pipenv|pdm|hatch) (run|exec|x) //' -e 'ta' \
+      -e "/^($WH_BINS) /!s/^.* -- (($WH_BINS)( |\$))/\\1/" -e 'ta' \
+      -e 's/^(env|sudo|doas|command|builtin|exec|time|g?timeout|nohup|nice|ionice|setsid|stdbuf|caffeinate|xargs|corepack|sfw|then|do|else|elif|if|while|until|!|(ba|z|da)?sh|-[^ ]+|[A-Za-z_][A-Za-z0-9_]*=[^ ]*) //' -e 'ta' \
       -e 's#^[^ ]*node_modules/\.bin/[^ ]+#npx#' -e 'ta' \
       -e 's#^[^ ]*/([^ /]+)( |$)#\1\2#' -e 'ta')
 WH_DIROPT_STRIP='s/[[:space:]](--prefix|--cwd|--dir|-C)[= ][^[:space:]]+//g'
 WH_SUBCMDS_N=""
 [[ -n "$WH_SUBCMDS" ]] && WH_SUBCMDS_N=$(printf '%s\n' "$WH_SUBCMDS" | sed -E "$WH_DIROPT_STRIP")
 _cmd_class() {  # 0 => some subcommand matches the class regex in $1
-  [[ -n "$WH_SUBCMDS_N" ]] && printf '%s\n' "$WH_SUBCMDS_N" | grep -qE "$1"
+  [[ -n "$WH_SUBCMDS_N" ]] && grep -qE "$1" <<<"$WH_SUBCMDS_N"
 }
 
 TARGET_DIRS=("$CWD")
@@ -81,16 +91,20 @@ if [[ -n "$WH_SUBCMDS" ]]; then
       cd\ *)
         _d="${_seg#cd }"; _d="${_d#"${_d%%[![:space:]]*}"}"
         _d="${_d%%[[:space:]]*}"
+        _d="${_d//$WH_SP/ }"
         [[ -n "$_d" && "$_d" != "-" ]] && _vcwd=$(_resolve_dir "$_d" "$_vcwd")
         continue ;;
     esac
-    printf '%s\n' "$_seg" | sed -E "$WH_DIROPT_STRIP" | grep -qE "$GATE_RE|$GIT_RE|$PYGATE_RE" || continue
+    printf '%s\n' "$_seg" | sed -E "$WH_DIROPT_STRIP" | grep -E "$GATE_RE|$GIT_RE|$PYGATE_RE" >/dev/null || continue
     _t="$_vcwd"
     _d=$(printf '%s\n' "$_seg" | sed -nE 's/.*[[:space:]](--prefix|--cwd|--dir|-C)[= ]([^[:space:]]+).*/\2/p' | head -n1)
+    _d="${_d//$WH_SP/ }"
     [[ -n "$_d" ]] && _t=$(_resolve_dir "$_d" "$_vcwd")
     [[ -d "$_t" ]] && _add_target "$_t"
   done <<<"$WH_SUBCMDS"
 fi
+# Findings quote the command through jq --arg, which fails past the kernel's argument limit.
+COMMAND="${COMMAND:0:500}"
 
 # Include ignored, hidden, and NUL-padded files so payloads cannot evade content scans.
 RG_BIN=$(command -v rg || true)
@@ -339,7 +353,8 @@ _persist_scan() {
     # shellcheck disable=SC2086  # intentional split on spaces into candidate paths
     for _raw in $_candidates; do
       for _target in "${TARGET_DIRS[@]}"; do
-        _c="${_raw//__HOME__/$HOME}"
+        _c="${_raw//__APPSUPPORT__/$HOME/Library/Application Support}"
+        _c="${_c//__HOME__/$HOME}"
         _c="${_c//__CWD__/$_target}"
         if [[ "$_op" == "-f" && -f "$_c" ]] || [[ "$_op" == "-d" && -d "$_c" ]] || [[ "$_op" == "-e" && -e "$_c" ]]; then
           if [[ -n "${WORMHOOK_PERSIST_CONTENT_RE[$_i]}" ]]; then
@@ -439,7 +454,6 @@ The OpenAPI compromise installs a monitor that executes a stored handler when it
   3. Rebuild affected environments and rotate exposed credentials from a clean host."
         ;;
       miasma_rat)
-        # The space-delimited table cannot represent the macOS Application Support path.
         persistence_check "MIASMA RAT PERSISTENCE DETECTED" \
           "Found Miasma RAT persistence artifact: $WH_PERSIST_HIT
 The AsyncAPI compromise (miasma-train-p1) runs at module IMPORT (no lifecycle script)
@@ -478,10 +492,12 @@ _persist_scan "${!WORMHOOK_PERSIST_KEYS[@]}"
 # Config entries can survive deletion of the dropper that wrote them.
 cfg_list=(
   "${HOME}/.claude/settings.json" "${HOME}/.claude/settings.local.json" "${HOME}/.cursor/mcp.json"
+  "${HOME}/.cursor/hooks.json" "${HOME}/.gemini/settings.json"
   "${HOME}/.continue/config.json" "${HOME}/.windsurf/mcp.json"
 )
 for _t in "${TARGET_DIRS[@]}"; do
   cfg_list+=( "$_t/.claude/settings.json" "$_t/.claude/settings.local.json" "$_t/.mcp.json" "$_t/.cursor/mcp.json"
+              "$_t/.cursor/hooks.json"    "$_t/.gemini/settings.json"
               "$_t/.vscode/mcp.json"      "$_t/.vscode/tasks.json"
               "$_t/.vscode/settings.json" )
 done
@@ -500,7 +516,7 @@ for cfg in "${cfg_list[@]}"; do
 A value in $cfg references a known agent-hijack dropper:
   $cfg_hit
 This is how Mini Shai-Hulud / SANDWORM_MODE re-runs its payload on every Claude Code,
-Cursor, VS Code, Continue, or Windsurf launch — as a SessionStart hook or a rogue
+Cursor, Gemini CLI, VS Code, Continue, or Windsurf launch, as a SessionStart hook or a rogue
 MCP server (even after deleting the dropper file). PolinRider instead adds a
 folderOpen task that runs a file presented as a font through node.
 ${COMMAND:+Command blocked: $COMMAND}
@@ -545,7 +561,9 @@ for _t in "${TARGET_DIRS[@]}"; do
 done
 tmpl_dir=$(git config --global --get init.templateDir 2>/dev/null) && [[ -n "$tmpl_dir" ]] && git_hook_dirs+=("${tmpl_dir/#\~/$HOME}/hooks")
 for hd in "${git_hook_dirs[@]}"; do
-  for h in pre-commit pre-push post-checkout post-merge; do
+  for h in applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg \
+    post-commit pre-rebase post-checkout post-merge post-rewrite pre-push pre-auto-gc reference-transaction \
+    post-index-change push-to-checkout sendemail-validate fsmonitor-watchman; do
     [[ -f "$hd/$h" ]] || continue
     gh_hit=$(grep -iE "$MALWARE_DROPPER_TOKENS_RE" "$hd/$h" 2>/dev/null | head -1 | cut -c1-240)
     if [[ -z "$gh_hit" ]]; then
@@ -704,7 +722,7 @@ if [[ "$RUN_T1" == 1 ]]; then
         | map(., "pre" + ., "post" + .) | unique' 2>/dev/null) || run_scripts='[]'
   for PKG_JSON in ${manifests[@]+"${manifests[@]}"}; do
     pkg_scripts=$(jq -r --argjson run "${run_scripts:-[]}" '.scripts // {} | to_entries[]
-      | select((.key | test("^(pre|post)?install$|^prepare$")) or (.key as $k | $run | index($k)))
+      | select((.key | test("^((pre|post)?(install|prepare)|prepublish|dependencies)$")) or (.key as $k | $run | index($k)))
       | .value' "$PKG_JSON" 2>/dev/null)
     bad_scripts=$(grep -iE "$MALWARE_DROPPER_TOKENS_RE" <<<"$pkg_scripts" | head -3 | cut -c1-240)
     if [[ -z "$bad_scripts" ]]; then

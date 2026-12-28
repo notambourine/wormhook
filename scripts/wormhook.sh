@@ -50,19 +50,32 @@ PYINSTALL_RE="^((python[0-9.]* ${WH_F}-m )?pip[0-9.]* ${WH_F}install|pipx ${WH_F
 WH_SP=$'\037'
 WH_DIRARG='(^|[^A-Za-z0-9_-])(cd|--prefix|--cwd|--dir|-C)[= ]+'
 WH_BINS='npm|pnpm|yarn|bun|npx|bunx|pnpx|node|deno|tsx|ts-node|pip[0-9.]*|pipx|uv|uvx|python[0-9.]*|pytest'
+WH_WRAPS='env|sudo|doas|command|builtin|exec|time|g?timeout|nohup|nice|ionice|setsid|stdbuf|caffeinate|arch|xargs|corepack|sfw|(ba|z|da)?sh'
+WH_ASSIGN='(^|[^A-Za-z0-9_-])([A-Za-z_][A-Za-z0-9_]*=)'
+# Mark spaces in one pass: a sed loop rescans the line for every space and stalls on long quotes.
+# shellcheck disable=SC2016  # $0 belongs to awk
+WH_MARK_SPACES='function mark(s, q,   re, out, m, i, v) {
+    re = dir q "[^" q "]*" q
+    while (match(s, re)) {
+      m = substr(s, RSTART, RLENGTH); i = index(m, q); v = substr(m, i); gsub(/ /, sp, v)
+      out = out substr(s, 1, RSTART - 1) substr(m, 1, i - 1) v; s = substr(s, RSTART + RLENGTH)
+    }
+    return out s
+  }
+  { print mark(mark($0, "\""), "\047") }'
 # Reduce each segment to the command it runs: drop quotes, wrappers, and binary paths.
 WH_SUBCMDS=""
 [[ -n "$COMMAND" ]] && WH_SUBCMDS=$(printf '%s\n' "$COMMAND" \
   | sed -E -e "s/\\\\ /$WH_SP/g" \
-      -e ':d' -e "s/($WH_DIRARG\"[^\" ]*) ([^\"]*\")/\\1$WH_SP\\4/" -e 'td' \
-      -e ':s' -e "s/($WH_DIRARG'[^' ]*) ([^']*')/\\1$WH_SP\\4/" -e 'ts' \
+      -e "s/$WH_ASSIGN\"[^\"(;&|\`]*\"/\\1\\2x/g" -e "s/$WH_ASSIGN'[^'(;&|\`]*'/\\1\\2x/g" \
+  | awk -v sp="$WH_SP" -v dir="$WH_DIRARG" "$WH_MARK_SPACES" \
   | tr -d "\"'\\\\" \
   | awk '{ gsub(/[;&|(){}`]+/, "\n"); print }' \
   | sed -E -e 's/[[:space:]]+/ /g' -e 's/^ //' -e ':a' \
       -e 's/^-u [^ ]+ //' -e 'ta' -e 's/^-s [A-Z0-9]+ //' -e 'ta' -e 's/^[0-9.]+[smhd]? //' -e 'ta' \
       -e 's/^(volta|asdf|mise|fnm|poetry|pipenv|pdm|hatch) (run|exec|x) //' -e 'ta' \
-      -e "/^($WH_BINS) /!s/^.* -- (($WH_BINS)( |\$))/\\1/" -e 'ta' \
-      -e 's/^(env|sudo|doas|command|builtin|exec|time|g?timeout|nohup|nice|ionice|setsid|stdbuf|caffeinate|xargs|corepack|sfw|then|do|else|elif|if|while|until|!|(ba|z|da)?sh|-[^ ]+|[A-Za-z_][A-Za-z0-9_]*=[^ ]*) //' -e 'ta' \
+      -e "/^($WH_BINS|git) /!s/^.* -- (($WH_BINS|$WH_WRAPS)( |\$))/\\1/" -e 'ta' \
+      -e "s/^($WH_WRAPS|then|do|else|elif|if|while|until|!|-[^ ]+|[A-Za-z_][A-Za-z0-9_]*=[^ ]*) //" -e 'ta' \
       -e 's#^[^ ]*node_modules/\.bin/[^ ]+#npx#' -e 'ta' \
       -e 's#^[^ ]*/([^ /]+)( |$)#\1\2#' -e 'ta')
 WH_DIROPT_STRIP='s/[[:space:]](--prefix|--cwd|--dir|-C)[= ][^[:space:]]+//g'
@@ -75,6 +88,8 @@ _cmd_class() {  # 0 => some subcommand matches the class regex in $1
 TARGET_DIRS=("$CWD")
 _add_target() { local d; for d in "${TARGET_DIRS[@]}"; do [[ "$d" == "$1" ]] && return 0; done; TARGET_DIRS+=("$1"); }
 _resolve_dir() {  # $1 = path token  $2 = base dir -> absolute path (not canonicalized)
+  # Bash 3.2 pattern substitution takes seconds on long text; tr does not.
+  [[ "$1" != *"$WH_SP"* ]] || set -- "$(printf '%s' "$1" | tr "$WH_SP" ' ')" "$2"
   # shellcheck disable=SC2088  # the "~"* arms match a LITERAL tilde, expanded here on purpose
   case "$1" in
     /*)        printf '%s' "$1" ;;
@@ -91,14 +106,12 @@ if [[ -n "$WH_SUBCMDS" ]]; then
       cd\ *)
         _d="${_seg#cd }"; _d="${_d#"${_d%%[![:space:]]*}"}"
         _d="${_d%%[[:space:]]*}"
-        _d="${_d//$WH_SP/ }"
         [[ -n "$_d" && "$_d" != "-" ]] && _vcwd=$(_resolve_dir "$_d" "$_vcwd")
         continue ;;
     esac
     printf '%s\n' "$_seg" | sed -E "$WH_DIROPT_STRIP" | grep -E "$GATE_RE|$GIT_RE|$PYGATE_RE" >/dev/null || continue
     _t="$_vcwd"
     _d=$(printf '%s\n' "$_seg" | sed -nE 's/.*[[:space:]](--prefix|--cwd|--dir|-C)[= ]([^[:space:]]+).*/\2/p' | head -n1)
-    _d="${_d//$WH_SP/ }"
     [[ -n "$_d" ]] && _t=$(_resolve_dir "$_d" "$_vcwd")
     [[ -d "$_t" ]] && _add_target "$_t"
   done <<<"$WH_SUBCMDS"
@@ -824,7 +837,8 @@ BODY
   # Do not time out Tier 1: a partial source scan could miss a blocking finding.
   src_roots=("$CWD")
   for _t in "${TARGET_DIRS[@]}"; do
-    case "$_t" in "$CWD"|"$CWD"/*) : ;; *) src_roots+=("$_t") ;; esac
+    # $CWD/../app also starts with $CWD/.
+    case "$_t" in */..|*/../*) src_roots+=("$_t") ;; "$CWD"|"$CWD"/*) : ;; *) src_roots+=("$_t") ;; esac
   done
   [[ -z "$WH_RUNNING" ]] || { mkdir -p "$WH_RUNNING_DIR" && printf '%s\n' "$$" > "$WH_RUNNING"; } 2>/dev/null
   # Socket: PolinRider hides the loader in files presented as fonts, so scan those too.

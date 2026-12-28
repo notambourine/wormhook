@@ -1026,7 +1026,8 @@ for _cmd in '(cd sub && npm install)' 'time npm  install' 'sudo -E npm ci' 'bash
 done
 
 for _cmd in 'timeout 60 npm install' 'gtimeout -k 5 1.5m npm ci' 'timeout -s KILL 60 npm ci' 'sfw npm install' 'nice -n 10 npm install' \
-  'env -u FOO npm install' 'sudo -u deploy npm ci' 'sudo -n npm ci' 'op run --env-file=.env -- npm install' 'volta run npm test' 'npm clean-install'; do
+  'env -u FOO npm install' 'sudo -u deploy npm ci' 'sudo -n npm ci' 'op run --env-file=.env -- npm install' 'volta run npm test' 'npm clean-install' \
+  'op run -- timeout 60 npm install' 'arch -arm64 npm ci' 'NODE_OPTIONS="--inspect --trace-warnings" npm ci' "FOO='a b' npm ci"; do
   _mktemp_case
   _poison_manifest "$CASE_CWD/package.json"
   OUT="$(_run_engine "$(_payload PreToolUse "$_cmd")")"
@@ -1037,6 +1038,19 @@ _mktemp_case
 _poison_manifest "$CASE_CWD/package.json"
 OUT="$(_run_engine "$(_payload PreToolUse "npm ci; echo $(printf '%0100000d' 0)")")"
 assert_jq "gate: an install at the start of a very long command denies" "$OUT" '.hookSpecificOutput.permissionDecision=="deny"'
+
+_mktemp_case
+mkdir -p "$CASE_DIR/app"
+printf '%s\n' "$MAL_CODE" > "$CASE_DIR/app/index.js"
+OUT="$(_run_engine "$(_payload PreToolUse 'cd ../app && npm ci')")"
+assert_jq "gate: cd ../app scans the source of the sibling project" "$OUT" '.hookSpecificOutput.permissionDecision=="deny"'
+
+_mktemp_case
+_poison_manifest "$CASE_CWD/package.json"
+_t0=$SECONDS
+OUT="$(_run_engine "$(_payload PreToolUse "echo 'cd \"$(printf 'word %.0s' {1..3000})\"'; npm ci")")"
+if [[ $((SECONDS - _t0)) -lt 20 ]]; then _ok "gate: long quoted text does not stall the hook"; else _bad "gate: long quoted text does not stall the hook" "$((SECONDS - _t0))s"; fi
+assert_jq "gate: an install after long quoted text denies" "$OUT" '.hookSpecificOutput.permissionDecision=="deny"'
 
 for _cmd in 'cd "../my app" && npm install' "cd '../my app' && npm install" 'cd ../my\ app && npm install' \
   'npm --prefix "../my app" install' 'npm --prefix="../my app" install'; do

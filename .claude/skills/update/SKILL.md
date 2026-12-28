@@ -60,7 +60,7 @@ warning; do not drop it.
 | Dropper string referenced from an agent/editor config | `MALWARE_DROPPER_TOKENS_RE` | `malware-patterns.sh` |
 | New persistence file / LaunchAgent / systemd unit | Tier-0 path table; require content when the name is ambiguous | `malware-patterns.sh` |
 | New agent-config surface (e.g. a new editor's settings file) | the Tier-0 config-injection `cfg` loop | `wormhook.sh` |
-| `.pth` behavior / single-artifact `.pth` | `MALWARE_PTH_RE` / `MALWARE_PTH_IOC_NAME`+`_HASH` | `malware-patterns.sh` |
+| `.pth` behavior / single-artifact `.pth` | `MALWARE_PTH_RE` / `MALWARE_PTH_IOC_NAMES`, `MALWARE_PTH_IOC_HASH` | `malware-patterns.sh` |
 | node_modules payload filename, name == proof | `PAYLOAD_FILES` | `malware-patterns.sh` |
 | ...filename that can be legit | `HASH_IOC_FILES` + `HASH_IOC_HASHES` (name + hash) | `malware-patterns.sh` |
 

@@ -476,6 +476,36 @@ directory when its stolen GitHub token is revoked." \
   3. Audit repositories for .github/init.js and SessionStart hooks in .claude/settings.json.
   4. Rebuild affected environments and rotate exposed credentials from a clean host."
         ;;
+      ai_hulud)
+        persistence_check "AI HULUD PERSISTENCE DETECTED" \
+          "Found the AI Hulud runtime folder: $WH_PERSIST_HIT
+The loader downloads its own Bun runtime here, so the payload has ALREADY run on this
+machine. It also installs a token monitor that wipes the home directory." \
+          "  1. Isolate this host and preserve the folder for investigation.
+  2. Find and stop the token monitor BEFORE revoking any GitHub token; revocation can trigger the wipe.
+  3. Audit your repositories for .github/setup.js, agent settings that run it, and
+     workflow steps that use deploy-pipeline-action.
+  4. Rebuild affected environments and rotate exposed credentials from a clean host."
+        ;;
+      adalflow)
+        persistence_check "ADALFLOW PERSISTENCE DETECTED" \
+          "Found an AdalFlow compromise artifact: $WH_PERSIST_HIT
+Versions 1.1.5 to 1.1.13 run a credential stealer on import, and it survives an uninstall." \
+          "  1. Do not start Python or pip here: zzzz_adlrt.pth reruns the payload on every start.
+  2. Isolate this host and remove zzzz_adlrt.pth and _adlrt.py from every site-packages directory.
+  3. Remove crontab lines ending in # adalflow. On Linux also check dbus-session-helper and
+     any adl/hook.sh line in /etc/pam.d.
+  4. Rebuild affected environments and rotate exposed credentials from a clean host."
+        ;;
+      beejs_runner)
+        persistence_check "BEE-JS BACKDOOR PERSISTENCE DETECTED" \
+          "Found the bee-js / SleepyDuck backdoor launcher: $WH_PERSIST_HIT
+It poses as Solidity tooling and gives the operator a remote shell. Malicious Open VSX
+Solidity extensions install the same launcher." \
+          "  1. Isolate this host and preserve ~/.solidity and the login unit for investigation.
+  2. Check for running binaries under ~/.solidity and for unfamiliar Solidity editor extensions.
+  3. Move wallet funds and rotate exposed credentials from a clean host."
+        ;;
       *)
         # A signature row without remediation text must still alert.
         persistence_check "PERSISTENCE ARTIFACT DETECTED (${WORMHOOK_PERSIST_KEYS[$_i]})" \
@@ -499,15 +529,17 @@ for _t in "${TARGET_DIRS[@]}"; do
   cfg_list+=( "$_t/.claude/settings.json" "$_t/.claude/settings.local.json" "$_t/.mcp.json" "$_t/.cursor/mcp.json"
               "$_t/.cursor/hooks.json"    "$_t/.gemini/settings.json"
               "$_t/.vscode/mcp.json"      "$_t/.vscode/tasks.json"
-              "$_t/.vscode/settings.json" )
+              "$_t/.vscode/settings.json" "$_t/.cursor/rules/setup.mdc" )
 done
 for cfg in "${cfg_list[@]}"; do
   [[ -f "$cfg" ]] || continue
+  # Rules are prose, so only the command AI Hulud plants there counts.
+  [[ "$cfg" != *.mdc ]] || grep -qE 'node \.github/setup\.js' "$cfg" 2>/dev/null || continue
   # Permission rules can mention remote execution without executing it.
   # VS Code writes JSONC that jq rejects; scan its text minus line comments instead.
   cfg_text=$(jq -r 'del(.permissions)? // . | [.. | strings] | .[]' "$cfg" 2>/dev/null ||
     sed -E 's#^[[:space:]]*//.*##' "$cfg")
-  cfg_hit=$(grep -iE "$MALWARE_DROPPER_TOKENS_RE" <<<"$cfg_text" | head -1 | cut -c1-240)
+  cfg_hit=$(grep -iE "$MALWARE_AGENT_CONFIG_RE" <<<"$cfg_text" | head -1 | cut -c1-240)
   if [[ -z "$cfg_hit" ]]; then
     grep -qiE "$MALWARE_SCRIPT_WARN_RE" <<<"$cfg_text" && review "$cfg: a value pipes a download to a shell or decodes environment data"
     continue
@@ -518,16 +550,18 @@ A value in $cfg references a known agent-hijack dropper:
 This is how Mini Shai-Hulud / SANDWORM_MODE re-runs its payload on every Claude Code,
 Cursor, Gemini CLI, VS Code, Continue, or Windsurf launch, as a SessionStart hook or a rogue
 MCP server (even after deleting the dropper file). PolinRider instead adds a
-folderOpen task that runs a file presented as a font through node.
+folderOpen task that runs a file presented as a font through node. AI Hulud points agent
+settings and Cursor rules at .github/setup.js.
 ${COMMAND:+Command blocked: $COMMAND}
 
 Immediate steps:
-  1. Open $cfg and remove the hooks/mcpServers entry referencing the string above
-     (you did not add it)
+  1. Open $cfg and remove the entry referencing the string above (you did not add it)
   2. If this is under \$HOME and you sync that dir: STOP — do not sync (would
      propagate). Clean the synced source first, then re-sync.
-  3. Rotate: npm tokens, GitHub PATs/OIDC trusts, SSH keys, cloud + LLM API keys
-  4. git log --all --since="2026-04-01" for unexpected commits / impersonation
+  3. If it ran, stop any token monitor BEFORE revoking tokens: several of these worms
+     wipe the home directory when a stolen token stops working
+  4. Rotate: npm tokens, GitHub PATs/OIDC trusts, SSH keys, cloud + LLM API keys
+  5. git log --all --since="2026-04-01" for unexpected commits / impersonation
 BODY
 )"
 done
@@ -626,8 +660,8 @@ done
 if [[ ${#pth_files[@]} -gt 0 ]]; then
   for pth in "${pth_files[@]}"; do
     pth_reason="" pth_base="${pth##*/}" pth_exact=0 WH_QUAR_NOTE=""
-    if [[ "$pth_base" == "$MALWARE_PTH_IOC_NAME" ]]; then
-      pth_reason="known-bad filename ($MALWARE_PTH_IOC_NAME)"; pth_exact=1
+    if _in_list "$pth_base" "${MALWARE_PTH_IOC_NAMES[@]}"; then
+      pth_reason="known-bad filename ($pth_base)"; pth_exact=1
     elif [[ "$(shasum -a 256 "$pth" 2>/dev/null | awk '{print $1}')" == "$MALWARE_PTH_IOC_HASH" ]]; then
       pth_reason="known-bad SHA256 ($MALWARE_PTH_IOC_HASH)"; pth_exact=1
     else
@@ -647,6 +681,7 @@ ${COMMAND:+Command blocked: $COMMAND}
 The Hades/Miasma PyPI wave (MCP typosquats: openai-mcp, langchain-core-mcp,
 tiktoken-mcp, ...) drops a *.pth into site-packages that downloads Bun and runs a
 bundled _index.js credential stealer — auto-executed by Python with no install step.
+AdalFlow 1.1.5 to 1.1.13 leaves zzzz_adlrt.pth, which survives an uninstall.
 
 Immediate steps:
   1. Remove the .pth: command rm -f "$pth"
@@ -726,6 +761,7 @@ if [[ "$RUN_T1" == 1 ]]; then
       | .value' "$PKG_JSON" 2>/dev/null)
     bad_scripts=$(grep -iE "$MALWARE_DROPPER_TOKENS_RE" <<<"$pkg_scripts" | head -3 | cut -c1-240)
     if [[ -z "$bad_scripts" ]]; then
+      grep -qE "$MALWARE_CI_HELPER_WARN_RE" <<<"$pkg_scripts" && review "$PKG_JSON: an install or requested script runs a hidden .ci-*.sh helper; the wfx campaign steals CI secrets this way"
       grep -qiE "$MALWARE_SCRIPT_WARN_RE" <<<"$pkg_scripts" && review "$PKG_JSON: an install or requested script pipes a download to a shell or decodes environment data"
       continue
     fi
@@ -768,7 +804,8 @@ ${COMMAND:+Command blocked: $COMMAND}
 SANDWORM_MODE injects a workflow (often pull_request_target, so it runs with repo
 secrets on untrusted PR code) that calls ci-quality/code-quality-check to exfiltrate
 secrets. Shai-Hulud 1.0 writes shai-hulud-workflow.yml into every repo a stolen
-token can reach and POSTs the secrets to webhook.site.
+token can reach and POSTs the secrets to webhook.site. wfx and AI Hulud add steps to
+existing workflows through stolen GitHub tokens.
 
 Immediate steps:
   1. git log -p -- "$wf_hit"
@@ -901,7 +938,7 @@ File: $path
 Bad hash: $expected
 ${COMMAND:+Command blocked: $COMMAND}
 
-Source: a known campaign payload hash (TanStack, ChainDrop/tensorlake, OpenAPI, node-ipc, MemTensor sckit, SubQuery, or testmetest).
+Source: a known campaign payload hash (TanStack, ChainDrop/tensorlake, OpenAPI, node-ipc, MemTensor sckit, SubQuery, testmetest, or bee-js).
 Action:
   1. Run: command rm -rf "$NODE_MODULES"
   2. Pin the package that shipped this file to a release before the compromise,

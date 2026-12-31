@@ -140,12 +140,21 @@ jobs:
 
   # Tripwire covers generic workflow exfiltration beyond the campaign signatures here.
   tripwire:
-    uses: notambourine/shai-hulud-tripwire/.github/workflows/tripwire.yml@1047f6fd7c10fed2b574dc783039e4cf9e4065e1 # v1.2.0
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
     permissions:
       contents: read
-    with:
-      allow-globs: |
-        README.md
-        scripts/wormhook.sh
-        scripts/malware-patterns.sh
-        tests/run.sh
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: notambourine/fleet-actions/tools/tripwire@88799d0bd686986e4c8a53058d4e1625c97394d0 # v1.15.4
+        with:
+          allow-globs: |
+            README.md
+            scripts/wormhook.sh
+            scripts/malware-patterns.sh
+            tests/run.sh
